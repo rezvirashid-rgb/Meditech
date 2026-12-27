@@ -1,0 +1,150 @@
+## 043 | Consent Management | Who may see a patient's data, for what and how long | patient, compliance | 002 | R1 | Compliance Specialist
+= Consent grant and revoke API, patient consent list, access log | M/patients/patients.service.ts W/app/patient/privacy/page.tsx | Expiry supported; revoke is immediate
++ consent-scope | Enforce consent scope, purpose and case | Partial | M | M |  |  | security
+c: A/core/policy.service.ts
+s: patient | have each permission used only for what I agreed | my data is not reused
+r: Policy accepts any active consent for any purpose and ignores scopes and caseId.
+a!: a consent for insurance only ; the same organisation asks for records for treatment ; denied
+a!: a consent for case A ; records requested under case B ; denied
+a+: a matching scope, purpose and case ; requested ; allowed and logged with the consent id
+a~: a declined hospital after the patient selects another ; requests records ; its quotation consent is revoked
+p: match scopes, purpose and caseId; revoke non-selected hospital consents on selection
++ consent-capture | Versioned consent texts and grant screens | Missing | M | M | consent-scope | DEC-006
+s: patient | read and accept a clear consent in Bangla or English | I know what I am agreeing to
+r: The privacy page can only revoke; there is no grant screen.
+a+: a patient grants an agency access ; confirms ; consent stores text version, language, method and time
+a-: the text version changes ; a new grant ; the new version is shown and stored
+d: ConsentText model; Consent.textVersion, locale
+p: consent text endpoints
+w: grant dialog and history
+m: grant and revoke screen
+
+## 044 | Workflow, Tasks and SLAs | Tasks, due dates and escalation shared by all modules | staff, agents, hospital staff | 030 | R1 | Solution Architect
++ wf-tasks | Task list shared service | Missing | M | M |
+s: agent | see my tasks with due dates | I act on time
+a+: a task is assigned ; saved ; it appears in the assignee's list and links to the record
+a!: a user without access to the record ; opens the task ; no record detail is shown
+a~: the record closes ; closed ; its open tasks are cancelled
+d: Task (type, subjectType, subjectId, assigneeId, orgId, dueAt, status)
+p: task service and endpoints
+w: task list
++ wf-sla | SLA rules, reminders and escalation | Missing | M | M | wf-tasks | DEC-020
+s: operations lead | set response targets per stage | delays are visible
+a+: a quotation requested over the SLA ; job runs ; reminder to hospital, then escalation to case manager, each once
+a~: a case on hold ; job runs ; its clock is paused
+p: rules table and scheduled job
+w: SLA settings
+
+## 045 | Country, Currency and Language Setup | Turn markets on safely; money and language | super_admin, content_manager | 001 | R1 | Product Manager
+= Destination list and BDT indicative conversion | S/events.ts S/finance.ts | IN, TH, SG, MY, AE, BD
++ country-switch | Country master with per-country launch checklist | Partial | M | M | flags | DEC-003
+c: S/events.ts M/tourism/tourism.module.ts
+s: super_admin | enable each destination separately | one unready country does not block launch
+r: Add Turkey (TR). Checklist: legal review, verified hospitals minimum, visa checklist, currency, agreement template. AE stays off unless decided.
+a+: all checklist items complete ; admin enables TR ; it appears in search, case forms and quotes
+a-: an item is incomplete ; enable attempted ; refused listing the items
+a~: a country is disabled with active cases ; disabled ; existing cases continue, new ones are blocked
+d: Country model (code, currency, enabled, checklist json)
+p: country endpoints replacing the constant
+w: admin countries page and dynamic lists
+m: dynamic lists
++ fx-rates | Dated exchange rates including TRY | Partial | M | S | country-switch
+c: S/finance.ts
+s: finance_officer | maintain rates with dates | comparisons are current and auditable
+r: Rates are hard-coded and an unknown currency silently converts at 1.
+a-: an unknown currency ; converted ; an error, never rate 1
+a+: a new rate is saved ; a comparison runs ; it shows the rate date
+d: FxRate model
+p: rate service and admin endpoint
+w: rates page
++ i18n | Bangla and English interface | Missing | M | L |  | DEC-021
+s: patient | use the product in Bangla | I understand what I am agreeing to
+r: User.locale exists but the interface is English only.
+a+: locale bn ; core patient and agency journeys opened ; all labels, errors and dates show in Bangla
+a~: a missing key ; rendered ; English text shows and CI reports it
+p: localised server messages
+w: translation files and language switch
+m: translation files and language switch
++ timezones | Show times in the viewer's and hospital's zone | Partial | M | S | country-switch
+c: S/status.ts
+s: hospital coordinator | see dates in my zone | admission and calls are not missed
+r: Slot generation assumes Asia/Dhaka.
+a+: an admission time ; viewed from Istanbul and Dhaka ; both show correct local time with zone label
+a~: a destination with daylight saving ; a date across the change is shown ; the local time stays correct
+p: store UTC with hospital timezone
+w: zone-aware formatting
+m: zone-aware formatting
+
+## 046 | Provider Onboarding and Credentialing | Verify every organisation and doctor | verification_officer, providers | 003,011 | R1 | Operations Lead
+= Verification queue with approve, reject, suspend | M/admin/admin.module.ts W/app/admin/verifications/page.tsx | Notifies members
++ provider-docs | Upload and track credential documents | Missing | M | M | file-scan
+s: verification_officer | review documents with expiry dates | verification has evidence
+r: The queue shows account fields only.
+a+: a provider uploads required documents ; officer approves each ; status becomes verified only when all required ones pass
+a-: a document is rejected ; provider views ; reason shows and can re-upload
+a~: a document expires ; date passes ; provider is warned earlier and suspended after grace
+a!: another organisation ; downloads a document ; 403
+d: CredentialDocument, DocumentRequirement (by org type and country)
+p: upload, review, expiry job
+w: provider checklist and officer review
++ provider-terms | Onboarding checklist and go-live | Missing | S | S | provider-docs,contract-terms
+s: ops_admin | see what each provider still needs | they go live sooner
+a+: all steps done ; status viewed ; provider is marked ready and can receive requests
+a-: no agreement ; a quote request is attempted ; hospital is not selectable
+p: readiness endpoint used by matching
+w: onboarding progress
+
+## 047 | Aftercare and Follow-up | Care after discharge | patient, hospital, doctor | 012 | R2 | Healthcare Domain Specialist
+= discharged and follow_up case states | S/status.ts | State only
++ discharge-summary | Discharge summary and care plan | Missing | S | M | hosp-confirm-booking
+s: intl_patient_coordinator | upload the discharge summary and follow-up plan | home doctors can continue care
+a+: a discharged case ; summary uploaded with follow-up dates ; patient is notified and reminders scheduled
+a!: a non-selected hospital ; uploads ; 403
+d: AftercarePlan
+p: endpoints and reminders
+w: aftercare panel
+m: aftercare view
++ followup-checkin | Follow-up check-ins | Missing | C | M | discharge-summary
+s: patient | report how I am doing | problems are picked up
+r: Not an emergency service; red-flag answers show emergency guidance immediately.
+a+: a scheduled check-in ; answered ; the hospital and case manager see it
+a~: a red-flag answer ; submitted ; emergency guidance shows and staff are alerted
+p: check-in endpoints
+m: check-in form
+
+## 048 | Content Management | Public pages and policies | content_manager | 045 | R1 | Content Manager
+= CMS pages with publish flag | M/admin/admin.module.ts W/app/admin/cms/page.tsx | Slug based
++ legal-pages | Legal and safety content per language | Partial | M | S | i18n | DEC-022
+c: M/admin/admin.module.ts apps/api/prisma/seed.ts
+s: content_manager | publish terms, privacy, refund and medical disclaimer with versions | users accept the right text
+r: Legal wording must come from counsel. Regulatory validation required.
+a+: a new version is published ; viewed ; effective date shows and the old version is retained
+a-: a draft ; public URL requested ; 404
+a!: page body with script ; rendered ; it is not executed
+d: CmsPage.locale, version
+p: versioned publish
+w: editor with language tabs
+
+## 049 | Local Care (consultations, prescriptions, front desk) | Bangladesh doctor visits, already delivered | patient, doctor, doctor_assistant | 005 | R1 | Product Manager
+= Booking, slots, reschedule, refund policy, reviews | M/care/appointments.service.ts S/status.ts | Release 1
+= Prescribing safety checks, templates, signed PDF | M/care/prescriptions.service.ts S/prescribing.ts | Allergy override needs a reason
+= Visit summary, follow-up window, tests from prescription | M/ai/visit-summary.service.ts M/care/consult.service.ts | Release 2
+= Front desk, walk-ins, waiting screen, earnings | M/care/consult.controller.ts W/queue/[doctorSlug]/page.tsx | Assistants have no clinical access
++ refund-queue | Process appointment refunds due | Partial | S | S |
+c: M/care/appointments.service.ts M/finance/payments.service.ts
+s: finance_officer | see and pay refunds owed after cancellations | patients get their money back
+r: refundDueMinor is recorded; verify a finance queue exists and add one if not.
+a+: a cancelled paid visit ; finance opens the queue and processes ; payment shows refunded and the patient is told
+a-: processing twice ; attempted ; only one refund
+p: refunds-due list endpoint
+w: queue on finance page
+
+## 050 | Patient Financing | Bank loan applications | patient, bank_rep | 024 | R3 | Finance Lead
+= Loan products, indicative eligibility, application, bank decision | M/marketplace/marketplace.module.ts S/finance.ts W/app/patient/financing/page.tsx | Indicative only
++ financing-hc | Disburse loans to the hospital | Partial | C | M | hc-switch | DEC-023
+c: M/marketplace/marketplace.module.ts
+s: bank_rep | record disbursement to the hospital | loan money reaches the provider
+a+: an approved loan on a confirmed booking ; disbursement recorded ; it appears as an external payment awaiting hospital confirmation
+a~: amount exceeds the bill ; recorded ; flagged for review
+p: link disbursement to ExternalPayment
+w: status on case
