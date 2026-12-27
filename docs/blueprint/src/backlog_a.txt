@@ -1,0 +1,357 @@
+## 001 | Super Admin and Platform Management | Run the platform: settings, staff, queues and switches | super_admin, ops_admin | 002,042 | R1 | Product Owner
+= Admin overview dashboard | M/admin/admin.module.ts W/app/admin/page.tsx | 30-day KPIs, queues, role counts
+= User list, suspend and role change | M/admin/admin.module.ts W/app/admin/users/page.tsx | Only super_admin grants staff roles; suspension deletes sessions
++ plat-settings | Editable platform settings | Missing | M | M |  | DEC-005
+s: super_admin | change fees, hold days, payout minimum and policy windows without a deploy | business rules can change safely
+r: Settings are typed, range-checked, versioned by effective date and audited. Replace hard-coded PLATFORM_FEE_BPS, HOLD_DAYS, MIN_PAYOUT_MINOR, WITHHOLDING_BPS and APPOINTMENT_POLICY.
+a+: a super_admin edits the platform fee with a future effective date ; the date passes ; new transactions use the new rate and earlier ones are unchanged
+a-: a rate above 100% or a negative value ; saved ; the save is rejected with a field error
+a!: an ops_admin ; calls the settings write endpoint ; 403 is returned and nothing changes
+d: PlatformSetting model (key, value json, effectiveFrom, createdById)
+p: SettingsService with typed defaults; GET and PUT /v1/admin/settings; read settings in payments, commissions and appointment policy
+w: Admin > Settings page with history
++ flags | Feature flags | Missing | M | S | plat-settings
+s: super_admin | switch a feature or country on or off | unfinished work can ship dark
+r: Flags default to off. The API enforces them; hiding UI alone is not enough.
+a+: a flag is off ; a user calls a gated endpoint ; 404 is returned and the menu item is hidden
+a~: a flag is turned off while records exist ; users open existing records ; records stay readable and new ones cannot be created
+p: flag helper and guard decorator backed by PlatformSetting
+w: flag toggles in Admin > Settings
+
+## 002 | User Registration and Identity Management | Sign-up, sign-in and account security | All users | 045 | R1 | Solution Architect
+= OTP and password sign-in, refresh rotation, sessions | M/auth/auth.service.ts W/login/page.tsx | 5 OTPs per 10 minutes; 30-day rotating refresh token
+= Self-registration by role | M/auth/auth.service.ts W/register/page.tsx | Professional accounts start pending until verified
++ mfa-enforce | Enforce two-factor for sensitive roles | Partial | M | M |  |  | security
+c: M/auth/auth.service.ts A/core/auth.guard.ts
+s: compliance_officer | have two-factor required for staff, doctors, hospital, agency, insurer and bank users | a stolen password cannot expose patient data
+r: MFA_REQUIRED_ROLES without MFA may only reach auth and MFA setup routes. Today it is only a recommendation (mfaRecommended).
+a+: a case_manager without MFA signs in ; they call a case endpoint ; 403 with code mfa_enrolment_required and the web app opens MFA setup
+a+: the user enrols a valid TOTP code ; they repeat the call ; it succeeds
+a!: a patient without MFA ; uses the app ; nothing changes for them
+a~: a user loses their authenticator ; a super_admin resets MFA ; the reset is audited and sessions are revoked
+p: carry an mfa claim in the access token and check it in AuthGuard; add admin MFA reset endpoint; add recovery codes
+w: forced enrolment screen with QR and recovery codes
+m: same enrolment flow for doctors
++ secrets-failfast | Refuse to start without real secrets | Partial | M | S |  |  | security
+c: A/core/crypto.service.ts A/main.ts A/core/notifications.service.ts
+s: DevOps engineer | have the API stop at boot when secrets are missing | production never encrypts patient data with a default key
+r: CryptoService falls back to the string dev-only-key today. OTP devCode and dev outbox must require an explicit ALLOW_DEV_TOOLS=true, not merely NODE_ENV!=production.
+a-: PHI_ENCRYPTION_KEY or JWT_SECRET is missing or a placeholder and NODE_ENV=production ; the API starts ; it exits with a clear message
+a!: ALLOW_DEV_TOOLS is not set ; an OTP is requested ; the response has no devCode
+p: validate env with zod at bootstrap; gate devCode and /dev/outbox on ALLOW_DEV_TOOLS; update .env.example and test setup
++ acct-recovery | Password reset and contact verification | Missing | M | M |
+s: any user | reset my password and verify a second contact | I can recover my account
+r: Registration verifies only the phone today; an email supplied with it is stored unverified. Unverified contacts cannot receive sign-in codes.
+a+: a user with a verified phone ; requests a reset and enters the OTP ; the password changes and other sessions are revoked
+a-: an unknown number ; requests a reset ; the response is identical to a known number
+a~: a user changes phone number ; the new number is not verified ; the old one stays active
+d: User.phoneVerifiedAt and emailVerifiedAt
+p: POST /v1/auth/password/reset and /v1/auth/contact/verify
+w: forgot-password and verify-contact screens
+m: forgot-password screen
++ invite | Invite team members | Missing | M | M |
+s: agency_owner or hospital_admin | invite colleagues with a role | my team can work without sharing logins
+r: Only roles belonging to that organisation type may be granted. Invitations expire after 7 days.
+a+: an agency_owner invites a phone number as agent ; the person accepts with OTP ; a Membership and AgentProfile are created
+a!: a hospital_admin ; tries to grant agency_owner or a staff role ; 403
+a~: the invite is expired or revoked ; opened ; it is refused and offers to request a new one
+d: Invitation model (orgId, role, contact, tokenHash, expiresAt, acceptedAt)
+p: POST/GET/DELETE /v1/orgs/:id/invitations and POST /v1/invitations/accept
+w: Team page in agency and hospital portals
+
+## 003 | Organisation and Multi-Tenant Management | Organisations, members and data isolation | Org admins, ops_admin | 002 | R1 | Solution Architect
+= Organisation, membership and verification status | M/admin/admin.module.ts apps/api/prisma/schema.prisma | Types: hospital, diagnostic_centre, agency, insurer, bank, corporate, platform
++ org-settings | Organisation profile and member management | Missing | M | M | invite
+s: org admin | edit my organisation, change member roles and remove leavers | access stays current
+r: Removing a member revokes their sessions and reassigns open cases and leads.
+a+: an owner removes an agent with open cases ; confirms and picks a new assignee ; cases move and the agent loses access immediately
+a-: the last owner ; tries to remove themselves ; the action is refused
+a!: a member of agency A ; calls members of agency B ; 403
+p: GET/PATCH/DELETE /v1/orgs/:id/members with reassignment
+w: organisation settings page
++ tenant-isolation | Tenant isolation test suite and active-organisation rule | Partial | M | M |  |  | security
+c: A/core/auth.guard.ts M/tourism/hospitals.service.ts M/comms/webhooks.service.ts
+s: compliance_officer | have automated proof that one organisation cannot read another's data | partners can trust the platform
+r: Several services use user.orgIds[0]. Every org-scoped request must resolve one explicit organisation of the correct type.
+a!: two agencies with data ; each calls every org-scoped endpoint with the other's ids ; every call returns 403 or an empty result
+a~: a user belongs to two organisations ; selects one in the UI ; only that organisation's data is returned
+p: X-Org-Id header resolved and membership-checked in AuthGuard; replace orgIds[0] uses
+w: organisation switcher
+o: isolation e2e spec that enumerates org-scoped routes
+
+## 004 | Hospital Directory and Hospital Management | Hospital profiles, departments and public directory | Patients, facilitators, hospital staff | 003,046 | R1 | Product Manager
+= Hospital search, profile, departments | M/tourism/hospitals.service.ts W/hospitals/page.tsx W/app/hospital/catalogue/page.tsx | Filters: country, specialty, accreditation, treatment, text
++ hosp-signup-profile | Create the hospital profile at registration | Partial | M | S |  |  | security
+c: M/auth/auth.service.ts M/tourism/hospitals.service.ts
+s: hospital_admin | get a hospital profile when I register | I can complete it and receive quotation requests
+r: Registration creates rows for agencies and diagnostic centres only. A self-registered hospital has no Hospital record, so its portal returns 403.
+a+: a new hospital_admin registers ; opens the hospital portal ; an empty draft profile loads
+a~: hospital organisations already exist without a profile ; the migration runs ; each gets a draft profile
+p: create the Hospital row in register(); backfill migration
+w: required-field checklist with country and city
++ hide-unverified | Hide unverified hospitals and doctors by direct link | Partial | M | S |  |  | security
+c: M/tourism/hospitals.service.ts M/care/doctors.service.ts
+s: patient | only ever see verified providers | I do not rely on an unchecked listing
+r: bySlug on both returns records whatever their verification status.
+a-: a pending or suspended hospital ; its public URL or id is requested ; 404
+a+: the hospital's own admin or a verification officer ; opens the same profile ; it loads with a status banner
+p: filter by verificationStatus in both bySlug methods, allowing owner and staff
++ hosp-profile-editor | Full hospital profile editor with media | Partial | S | M | hosp-signup-profile,file-scan
+c: M/tourism/tourism.module.ts W/app/hospital/catalogue/page.tsx
+s: hospital_admin | manage photos, accreditations with expiry and international services | patients can judge us accurately
+r: Accreditation claims show only after verification; expired ones are hidden.
+a+: an admin adds JCI with certificate and expiry ; verification approves it ; a verified badge shows publicly
+a~: the certificate expires ; the expiry date passes ; the badge is removed and the admin is notified
+d: HospitalAccreditation model (name, certificateFileId, expiresAt, verifiedAt); HospitalMedia model
+p: CRUD endpoints under /v1/hospitals/me
+w: profile editor tabs
+
+## 005 | Doctor Directory and Doctor Management | Doctor profiles, schedules and reviews | Patients, doctors | 046 | R1 | Product Manager
+= Doctor search, profile, schedule, leave, pause, favourites | M/care/doctors.service.ts W/doctors/page.tsx W/app/doctor/profile/page.tsx | Next free slot, filters, verified reviews
++ hosp-doctors | International doctors linked to hospitals | Missing | M | M | hosp-signup-profile
+s: intl_patient_coordinator | list the specialists who treat international patients | quotes name a real, verifiable doctor
+r: These doctors need no login. Doctor today requires a User account.
+a+: a coordinator adds a doctor with specialty and registration number ; saves ; the doctor appears on the hospital page after verification
+a+: a verified hospital doctor exists ; a quotation is built ; the doctor can be picked from a list and is stored by id
+a!: a coordinator of another hospital ; edits this doctor ; 403
+d: HospitalDoctor model; Quotation.hospitalDoctorId
+p: CRUD /v1/hospitals/me/doctors; accept hospitalDoctorId in quotation submit
+w: hospital Doctors page and picker in quote builder
+
+## 006 | Treatment and Medical Procedure Catalogue | Standard treatments and hospital packages | content_manager, hospital staff, patients | 004 | R1 | Healthcare Domain Specialist
+= Treatment pages and hospital packages with price range | M/tourism/hospitals.service.ts W/treatments/page.tsx | Packages sorted by indicative BDT price
++ catalogue-moderation | Controlled treatment master and package moderation | Partial | M | M |
+c: M/tourism/hospitals.service.ts
+s: content_manager | approve new treatments and packages | comparisons use one consistent catalogue
+r: Today a hospital can create a new treatment just by typing a name, defaulting to General Surgery.
+a+: a hospital proposes a new treatment ; a content manager approves or merges it ; packages point to the approved record
+a-: a package with minimum price above maximum or an unsupported currency ; saved ; rejected with a field error
+a!: a hospital ; publishes directly to the treatment master ; it is stored as proposed and not public
+d: Treatment.status, code, synonyms; TreatmentPackage.moderationStatus
+p: moderation endpoints under /v1/admin/catalogue
+w: admin moderation queue
+
+## 007 | Medical Tourism Facilitator Management | Agency workspace: team, patients, cases, performance | agency_owner, agent, sub_agent | 003,010,012,043 | R1 | Product Manager
+= Agency pipeline, team list and lead board | M/partners/partners.service.ts W/app/agency/page.tsx W/app/agency/leads/page.tsx | Counts by lead and case status
++ assisted-patient | Register a patient on their behalf with consent | Missing | M | L | consent-capture,invite | DEC-006
+s: agent | create a patient record for a walk-in client and get their consent | I can open a case without them installing anything
+r: BLOCKER for facilitator-first. Today the agent must type a Patient ID, and patients only come from self-registration. The patient confirms by OTP; no access exists before that. Match on phone to avoid duplicates.
+a+: an agent enters name and phone ; the patient reads an OTP consent message and shares the code ; a patient account and a consent for this agency are created and the lead is converted
+a-: the phone already belongs to a patient ; the agent submits ; no duplicate is made and a consent request goes to the existing patient
+a-: the OTP is wrong or expired ; submitted ; no consent is stored and the agency sees no medical data
+a!: an agency without consent ; requests the patient's records ; 403 and an AccessLog deny entry
+a~: a family representative acts for a patient who cannot consent ; records relationship and proof ; the consent stores the representative
+d: PatientProfile.createdByOrgId; Consent.method, evidence, representativeName, representativeRelation; User.claimedAt
+p: POST /v1/agency/patients and /v1/agency/patients/:id/confirm; accept these patients in case creation
+w: New patient wizard; replace the Patient ID field with a patient picker
++ agency-on-behalf-actions | Act for the patient on documents and decisions | Missing | M | M | assisted-patient,fix-case-transitions
+s: agent | upload documents and record the patient's hospital choice with their confirmation | offline patients are not stuck
+r: Selection and document-sharing consent are owner-only today. The agent may initiate; the patient confirms by OTP.
+a+: quotes are received ; the agent picks one and the patient confirms the OTP summary of hospital and price ; the quotation is accepted and the confirmation is stored
+a-: no confirmation ; the agent tries to finalise ; the case does not move
+a!: an agent of another agency ; attempts it ; 403
+p: confirmation-challenge service reused for share consent and selection; agency record upload endpoint
+w: upload and confirm-by-OTP dialogs on case page
++ agency-workqueue | Agent work queue and case assignment | Missing | M | M | wf-tasks
+s: agency_owner | assign cases and leads and see what is overdue | nothing is forgotten
+r: Agents see assigned items; owners see all agency items.
+a+: an owner assigns a case to an agent ; saved ; it appears in the agent's queue with next action and due date
+a!: an agent ; opens a colleague's unassigned-to-them case ; 403 unless the owner granted team visibility
+p: assignment endpoints and filtered queue
+w: My work and Team work views
++ agency-kyb | Agency licence and verification documents | Partial | M | M | provider-docs
+c: M/admin/admin.module.ts apps/api/prisma/schema.prisma
+s: verification_officer | check an agency's licence before it handles patients | unlicensed operators are kept out
+r: licenseNo exists but is never collected or checked.
+a+: an agency uploads trade licence and identity documents ; an officer approves ; status becomes verified
+a!: a pending agency ; tries to request quotations or add patients ; blocked with the reason
+p: require verified status on agency write actions
+w: agency onboarding checklist
++ agency-reports | Agency performance report | Missing | S | S | agency-workqueue
+s: agency_owner | see conversion, response times and fees by agent | I can manage the team
+a+: cases in a date range ; the report opens ; counts by stage, median days per stage and fees match the records
+a!: a sub_agent ; opens the report ; 403
+p: GET /v1/agency/reports
+w: report page with CSV export
+
+## 008 | Referral and Affiliate Management | Referral links, attribution and hierarchy | affiliate, doctor, nurse, ops_admin | 028 | R1 | Product Manager
+= Referral link, QR, clicks, attribution, approved upline, wallet | M/partners/partners.service.ts W/app/affiliate/page.tsx W/r/[code]/page.tsx | Recruiting never earns by itself
++ kyc | Affiliate KYC capture and review | Partial | M | M | provider-docs
+c: M/partners/commissions.service.ts
+s: affiliate | submit identity and payout details | I can withdraw earnings
+r: Payout requires kycStatus=verified, but no screen or endpoint ever sets it outside seed data.
+a+: an affiliate uploads ID and account proof ; finance approves ; kycStatus becomes verified and withdrawal is enabled
+a-: documents rejected ; the affiliate views status ; the reason shows and they can resubmit
+a!: an affiliate ; calls the KYC decision endpoint ; 403
+p: submit and decide endpoints
+w: KYC page and finance review queue
++ attribution-rules | Lead ownership across agency and affiliate | Partial | S | M | assisted-patient | DEC-007
+c: M/partners/partners.service.ts
+s: ops_admin | have one clear rule for who owns a referred patient | disputes are rare and provable
+r: Attribution window 365 days and dedupe 90 days are hard-coded. Self-referral and duplicate leads never pay.
+a+: two partners submit the same phone ; the patient converts ; only the first valid lead earns
+a~: a lead is disputed ; ops reassigns with a reason ; the change is audited
+p: configurable windows and reassignment endpoint
+
+## 009 | Patient Registration and Patient Portal | Patient profile, family and history | patient, family representative | 002,043 | R1 | Product Manager
+= Profile, family, conditions, allergies, medicines | M/patients/patients.service.ts W/app/patient/profile/page.tsx MB/(patient)/home.tsx | Used by prescribing safety checks
++ claim-account | Claim an agency-created account | Missing | M | S | assisted-patient
+s: patient | sign in to the account my agent created | I can see my case and revoke access
+a+: an agency-created patient signs in by OTP ; first login ; they see the case, who has access and can revoke it
+a~: the number was entered wrongly ; the real owner of the number signs in ; they can report it, which freezes the record for support review
+p: claim flag and report endpoint
+w: first-login review screen
+m: first-login review screen
++ representative | Family representative access | Missing | S | M | consent-capture | DEC-006
+s: patient | let a relative manage my case | treatment can proceed when I cannot
+a+: a patient grants a relative representative access ; the relative signs in ; they can act on that case only
+a!: access is revoked ; the relative reloads ; all access ends at once
+a~: the patient is a minor ; a guardian creates the profile ; guardian status and proof are recorded
+d: Representative model (patientId, userId, scope, expiresAt)
+p: grant, revoke and policy check
+w: representatives page
+m: representatives screen
+
+## 010 | Patient Enquiry and Lead Management | Capture, qualify and convert enquiries | agent, affiliate, case_manager | 008,012 | R1 | Product Manager
+= Lead capture, dedupe, fraud flags, pipeline, partner API | M/partners/partners.service.ts WC/leads.tsx | Public form returns no personal data
++ lead-to-case | Convert a lead into a patient and case | Missing | M | M | assisted-patient
+s: agent | turn a qualified lead into a case in one step | I do not retype details
+r: Leads convert only when the patient self-registers.
+a+: a qualified lead ; agent presses Create case and completes consent ; case is linked through leadId and the lead shows converted
+a-: the lead is duplicate or lost ; conversion attempted ; it is refused
+p: POST /v1/leads/:id/convert
+w: Create case action on the lead board
++ lead-followup | Lead follow-up reminders and ownership | Missing | S | S | wf-tasks
+s: agent | record contact attempts and set a follow-up date | warm leads are not lost
+a+: a follow-up date is set ; it arrives ; the owner gets a reminder
+a~: no activity for the configured SLA ; time passes ; the owner and manager are alerted
+d: LeadActivity model; Lead.nextActionAt
+p: activity endpoints
+w: lead detail drawer
++ lead-spam | Protect the public enquiry form | Partial | M | S |  |  | security
+c: M/partners/partners.module.ts
+s: ops_admin | limit automated submissions | the pipeline is not flooded
+a-: more than the allowed submissions from one address in a minute ; the next is sent ; 429
+a+: a normal visitor ; submits once with consent ticked ; the lead and consent timestamp are stored
+d: Lead.contactConsentAt
+p: route-level throttle and honeypot field
+w: consent checkbox on public form
+
+## 011 | Medical Document Management | Upload, store and serve medical files | patient, agent, doctor, hospital | 043 | R1 | Security Engineer
+= Upload, typed records, AI summary, consented download | M/patients/patients.service.ts W/app/patient/records/page.tsx | PDF and images up to 15 MB; extracted data encrypted
++ file-scan | Malware scan and file-content check | Partial | M | M |  |  | security
+c: A/core/storage.service.ts
+s: security engineer | scan every upload before anyone can open it | an infected file cannot reach staff
+r: scanStatus is set to clean without scanning and the type is trusted from the client.
+a-: an EICAR test file ; uploaded ; it is marked infected, cannot be downloaded and the uploader is told
+a-: a file whose content does not match its declared type ; uploaded ; rejected
+a~: the scanner is unavailable ; a file is uploaded ; it stays pending and is not downloadable until scanned
+p: ScanAdapter (ClamAV) and magic-byte check; block downloads unless clean
+o: ClamAV service in docker-compose
++ object-storage | Encrypted object storage | Partial | M | M |  | DEC-008 | security
+c: A/core/storage.service.ts infra/docker-compose.yml
+s: DevOps engineer | store files in encrypted S3-compatible storage | files survive restarts and are protected
+r: Files are on local disk. MinIO is already in docker-compose.
+a+: a file is uploaded ; downloaded by an authorised user ; bytes match the stored sha256 and the object is encrypted at rest
+a-: storage is unreachable ; an upload is made ; a clear error and no orphan database row
+p: S3 implementation behind the StorageService interface; migration script for local files
+o: bucket policy, encryption and backup
++ doc-request | Request missing documents | Missing | M | S | wf-tasks
+s: case_manager or agent | ask for specific documents | hospitals get what they need to quote
+a+: a checklist is sent ; the patient or agent uploads an item ; it is ticked and attached to the case
+a~: items are outstanding after the SLA ; time passes ; a reminder is sent and the case shows docs_pending
+d: DocumentRequest model
+p: request and fulfil endpoints
+w: checklist on case page
+m: checklist on case screen
+
+## 012 | Medical Case Management | The case from draft to closure | All case parties | 011,043 | R1 | Product Owner
+= Case creation, 17-state workflow, timeline, notes, documents, case-manager assignment | M/tourism/cases.service.ts S/status.ts W/app/cases/[id]/page.tsx | Least-loaded case manager is auto-assigned
++ fix-case-transitions | Restrict who can move a case | Partial | M | M |  |  | security
+c: M/tourism/cases.service.ts
+s: patient | have only the right party change my case | nobody can choose or book a hospital for me
+r: Agency and staff can set any next state, including hospital_selected and booked, without a patient decision. Any hospital that quoted can set in_treatment or discharged, selected or not.
+a!: an agent ; posts status hospital_selected or booked ; 403
+a!: a hospital that was not selected ; posts in_treatment ; 403
+a+: the selected hospital with a confirmed booking ; posts in_treatment ; the case moves and parties are notified
+p: per-role transition table in packages/shared used by API and web
+w: show only permitted actions
++ case-consistency | Keep case, quote and booking states consistent | Partial | M | M | fix-case-transitions
+c: M/tourism/cases.service.ts
+s: case_manager | have cancellation and hold close related items | no stale quotes or bookings remain
+a+: a case is cancelled ; saved ; open quotations are withdrawn, hospital consents revoked and the booking cancelled with reason
+a~: a case on hold is resumed ; resumed ; it returns to the state it held before
+d: MedicalTourismCase.previousStatus, cancelReason
+p: side effects in one transaction
+w: cancel and hold reason dialog
++ case-priority | Priority, SLA and escalation on cases | Missing | S | S | wf-sla
+s: case_manager | see urgent and overdue cases first | time-critical patients are served
+a+: a case passes its stage SLA ; the check runs ; it is flagged overdue and the manager is alerted
+a~: a case is on hold or closed ; the check runs ; it is not flagged
+p: SLA rules per status
+w: overdue filter and badge
+
+## 013 | Hospital Matching and Recommendation | Rank suitable hospitals with reasons | case_manager, agent | 004,006,033 | R1 | Healthcare Domain Specialist
+= Explainable rules-based match and Case Coordinator proposal with human approval | M/tourism/hospitals.service.ts M/tourism/coordinator.service.ts | Specialty 40, country 20, packages 15, accreditation 10, budget 10, speed 5
++ match-real-data | Match on measured response time and country availability | Partial | S | M | country-switch
+c: M/tourism/hospitals.service.ts
+s: agent | see only hospitals that can actually take the case | I do not waste time
+r: responseHours is self-declared. Commission must never affect ranking.
+a+: a country is switched off ; matching runs ; its hospitals are excluded
+a+: a hospital's measured median quote time is 3 days ; matching runs ; the measured value is used and shown
+a~: no hospital scores at least 40 ; matching runs ; a clear empty result with a manual search link
+p: compute response time from quotations; filter by enabled countries
+w: show reasons and data dates
++ fix-ai-link | Correct the AI approval notification link | Partial | S | S |
+c: M/ai/agents.service.ts
+s: ai_supervisor | open the right page from an approval notification | I can review quickly
+a+: an approval is decided ; the requester clicks the notification ; /app/admin/ai or the case page opens without a 404
+p: change the link
+
+## 014 | Treatment Quotation Management | Request, submit, revise and expire quotes | hospital quotation_officer, case_manager, agent | 012,004 | R1 | Product Manager
+= Request up to 5 hospitals, itemised submit, withdraw, accept | M/tourism/quotations.service.ts W/app/hospital/cases/[id]/page.tsx | Hospital sees de-identified case
++ quote-revisions | Revise and re-quote | Missing | M | M |
+s: quotation_officer | send a new version after more information or expiry | the patient sees a current price
+r: One quotation row per case and hospital; withdrawn or expired quotes cannot be re-requested.
+a+: a submitted quote ; the officer revises it ; version 2 is current and version 1 stays readable
+a-: an accepted quote ; revision attempted ; refused
+a+: an expired or declined-to-quote hospital ; re-requested ; a new version opens
+d: Quotation.version, supersedesId, unique(caseId,hospitalId,version)
+p: revise and re-request endpoints
+w: version history in hospital and case views
++ quote-expiry | Automatic expiry and reminders | Partial | M | S | quote-revisions
+c: M/tourism/quotations.service.ts
+s: agent | be warned before a quote expires | the patient does not lose the price
+a+: a quote is 3 days from validUntil ; the job runs ; agent and patient are reminded once
+a+: validUntil passes ; the job runs ; status becomes expired
+p: scheduled job
++ quote-decline | Hospital declines or asks questions | Missing | M | S |
+s: intl_patient_coordinator | decline with a reason or ask for information | the case does not stall silently
+a+: a requested quote ; declined with reason ; case manager is notified and may pick another hospital
+a+: a question is sent ; the agent answers ; both are kept on the case thread
+p: decline and query endpoints
+w: actions on hospital case page
++ quote-currency | Validate quote currency and lines | Partial | M | S | fx-rates
+c: M/tourism/quotations.service.ts
+s: patient | see quotes in a supported currency with a dated rate | comparison is honest
+a-: a zero or negative line or unsupported currency ; submitted ; rejected
+a+: a valid quote ; submitted ; the FX rate and date used are stored with it
+d: Quotation.fxRate, fxDate
+p: validate against currency master
+
+## 015 | Treatment Comparison Engine | Compare quotes side by side | patient, agent | 014 | R1 | UI/UX Designer
+= Comparison matrix, inclusions, lowest flag, AI narrative | M/tourism/quotations.service.ts WC/care.tsx | BDT figures are indicative
++ compare-share | Shareable comparison PDF | Missing | S | M | quote-currency
+s: agent | give the patient a clear comparison document | the family can decide offline
+r: Shows each quote's validity, FX date, inclusions and exclusions, and a no-medical-advice statement.
+a+: two or more quotes ; export is pressed ; a PDF matches the on-screen values
+a!: a user without case access ; requests the file ; 403
+a~: one quote is expired ; exported ; it is clearly marked
+p: GET /v1/cases/:id/quotations/compare.pdf using pdfkit
+w: export button
++ compare-mobile | Comparison and selection on mobile | Partial | S | S |
+c: MB/case/[id].tsx
+s: patient | compare on my phone | I can decide without a computer
+a+: a case with three quotes ; opened on a 360px screen ; all values are readable without horizontal page scroll
+a-: the network drops while selecting ; retried ; only one acceptance is recorded
+m: stacked comparison cards

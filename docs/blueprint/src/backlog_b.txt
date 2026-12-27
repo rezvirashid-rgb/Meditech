@@ -1,0 +1,486 @@
+## 016 | Second Opinion Management | Paid independent review of a case | patient, doctor, hospital | 012,027 | R2 | Healthcare Domain Specialist
++ so-request | Request and pay for a second opinion | Missing | S | M | live-gateway | DEC-009
+s: patient | ask a named specialist to review my records | I can decide with more confidence
+a+: a patient picks a specialist, attaches records and consents ; submits and pays ; a request with a due date is created
+a-: payment fails ; returns ; the request stays unpaid and no records are shared
+d: SecondOpinion model (caseId, doctorId, status, feeMinor, dueAt, reportFileId)
+p: create, pay, list endpoints and state machine
+w: request flow
+m: request flow
++ so-report | Deliver the opinion report | Missing | S | M | so-request
+s: doctor | write and sign a structured opinion | the patient gets a clear written view
+a+: the assigned doctor signs the report ; saved ; the patient is notified and the report is read-only
+a!: another doctor ; opens the request ; 403
+a~: the doctor misses the due date ; it passes ; ops is alerted and a full refund can be issued
+p: report, sign and refund endpoints
+w: doctor review screen
+
+## 017 | Appointment and Consultation Management | Cross-border and pre-travel video consultation | patient, hospital doctor, doctor | 049,005 | R2 | Product Manager
+= Local booking, reschedule, cancel, intake, queue, telemedicine (simulated) | M/care/appointments.service.ts WC/consult.tsx | See module 049
++ video-live | Real video provider | Partial | M | M |  | DEC-010
+c: A/core/integrations.ts
+s: patient | join a real video call | online visits actually work
+a+: a paid online appointment ; either party joins within the window ; both see and hear each other
+a!: someone not on the appointment ; uses the room link ; refused
+a-: the provider is down ; join is pressed ; a clear message and a reschedule option
+p: live VideoProvider adapter with short-lived tokens
+w: call screen
+m: call screen
++ pretravel-consult | Pre-travel consultation with the quoting doctor | Missing | S | M | hosp-doctors,video-live,quote-decline
+s: patient | speak to the treating doctor before travelling | I can ask questions first
+a+: a submitted quote ; the patient requests a consultation and the coordinator confirms a time ; both get the time in their own zone
+a-: no slot is confirmed within the SLA ; time passes ; the case manager is alerted
+d: CaseConsultation model
+p: request, confirm, cancel endpoints
+w: scheduling panel on case page
+m: join from case screen
+
+## 018 | Travel Agency Management | Travel partners who serve booked patients | travel_agency_owner, travel_agent | 025,003 | R2 | Product Manager
++ travel-partner | Travel partner onboarding and portal | Missing | S | M | vendor-engine,provider-docs
+s: travel_agency_owner | register, be verified and receive service requests | I can sell travel services to patients
+r: Uses the shared vendor engine (module 025). Partners see travel details only, never diagnoses.
+a+: a verified travel partner ; a service request is assigned ; they see name, dates, destination and requirements
+a!: a travel partner ; requests case documents or diagnosis ; 403
+d: org type travel; roles travel_agency_owner and travel_agent
+p: registration and role permissions
+w: travel portal shell
+
+## 019 | Flight and Travel Services | Flight options and itineraries | travel partner, agent, patient | 025 | R2 | Product Manager
+= Travel checklist item for flight | M/tourism/quotations.service.ts | Status, details and due date only
++ flight-quote | Flight quotation and itinerary record | Missing | S | M | travel-partner
+s: travel_agent | offer flights and record the confirmed itinerary | everyone knows arrival details
+r: No airline or GDS integration in R2; fares and tickets are entered manually.
+a+: a flight offer with fare and hold time ; the patient accepts ; the booking stores flight numbers, times with zone and ticket file
+a~: the flight time changes ; updated ; hospital, transport and patient are notified
+a-: the offer hold time passed ; accepted ; refused with a request for a new offer
+p: flight offer type in vendor engine
+w: itinerary card on the case
+
+## 020 | Hotel and Accommodation Management | Accommodation near hospitals | hotel_admin, patient, agent | 025 | R2 | Product Manager
++ hotel-listing | Hotel profile, rooms and rates | Missing | C | M | vendor-engine
+s: hotel_admin | list rooms near hospitals with accessibility notes | patients find suitable stays
+a+: a verified hotel publishes a room with rate and nearby hospital ; saved ; it appears in case accommodation search
+a-: an end date before start date ; saved ; rejected
+p: hotel offer type with availability by request
+w: hotel portal listing pages
++ hotel-booking | Accommodation request and confirmation | Missing | S | M | hotel-listing,travel-partner
+s: patient | request a room for my stay and companions | I have somewhere to stay
+a+: a request with dates ; the hotel confirms ; the booking and voucher appear on the case
+a~: the admission date moves ; updated ; affected bookings are flagged for reconfirmation
+p: request, confirm, cancel
+w: accommodation section on case
+
+## 021 | Visa and Travel Assistance | Visa requirements, invitation letter and status | patient, agent, hospital | 012,045 | R1 | Healthcare Domain Specialist
+= Visa checklist item | M/tourism/quotations.service.ts W/app/cases/[id]/page.tsx | Status only
++ visa-checklist | Country-specific visa checklist | Missing | M | M | country-switch | DEC-011
+s: agent | see the documents needed for this destination | the application is complete the first time
+r: Requirements are admin-maintained with source link and last-checked date. Regulatory validation required. Never promise approval.
+a+: a case for Thailand is booked ; the visa tab opens ; the current checklist, source and check date show
+a~: the checklist is older than 90 days ; viewed ; a stale warning shows and content owners are alerted
+d: VisaRequirement model; VisaApplication model (status, appointmentAt, decisionAt)
+p: admin CRUD and case visa endpoints
+w: visa tab and admin editor
++ visa-letter | Hospital medical invitation letter | Missing | M | M | visa-checklist,object-storage
+s: intl_patient_coordinator | upload the visa invitation letter for a booked patient | the patient can apply
+a+: a confirmed booking ; the hospital uploads the letter ; patient and agent are notified and can download it
+a!: a hospital that was not selected ; uploads ; 403
+a-: passport details are missing ; a letter is requested ; the system lists what is missing
+d: PassportDetail (encrypted) on patient; CaseDocument.kind
+p: request and upload endpoints
+w: letter panel on hospital case page
+
+## 022 | Transportation and Ground Services | Airport pickup, ambulance and local transport | transport vendor, agent | 025 | R2 | Product Manager
+= Airport transfer checklist item | M/tourism/quotations.service.ts | Status only
++ transfer-booking | Book airport and local transfers | Missing | C | M | vendor-engine,flight-quote
+s: agent | book a pickup matched to the flight | the patient is met on arrival
+r: Stretcher and medical escort needs must be captured. Not an emergency ambulance service.
+a+: a confirmed flight ; a transfer is requested ; pickup time defaults from arrival and the vendor confirms driver details
+a~: the flight changes ; updated ; the vendor is alerted to reconfirm
+p: transfer offer type
+w: transfer card on case
+
+## 023 | Diagnostic Centre Management | Tests, bookings and reports | diagnostic_admin, lab_operator, patient | 011 | R1 | Product Manager
+= Test catalogue, booking, home collection, report upload to patient vault | M/diagnostics/diagnostics.module.ts W/app/diagnostic/page.tsx | Booking from prescription notifies the doctor
++ diag-states | Guard diagnostic booking status changes | Partial | S | S |
+c: M/diagnostics/diagnostics.module.ts
+s: lab_operator | only move bookings along valid steps | reports are not lost or reversed by mistake
+a-: a cancelled booking ; set to report_ready ; rejected
+a-: status report_ready requested without a file ; submitted ; rejected
+p: state machine in packages/shared
+
+## 024 | Insurance and Corporate Client Management | Insurers and employers sponsoring care | insurer_rep, corporate_admin | 003,027 | R3 | Product Manager
+= Insurance products, quote, application, insurer decision, premium payment | M/marketplace/marketplace.module.ts W/insurance/page.tsx | Platform never decides
++ insurer-onboarding | Insurer and bank onboarding and product management | Missing | C | M | provider-docs
+s: insurer_rep | register and maintain our products | we do not depend on seeded data
+a+: a verified insurer adds a product ; saved ; it appears publicly
+a!: an unverified insurer ; publishes ; blocked
+p: org provisioning and product CRUD
+w: partner product pages
++ corporate | Corporate sponsor accounts | Missing | C | L | invite,consent-capture | DEC-012
+s: corporate_admin | sponsor employees' treatment and see spend | we manage the benefit
+r: Sponsors see status and cost, never clinical detail without explicit consent.
+a+: an employee enrolls with a sponsor code ; opens a case ; the sponsor sees reference, stage and estimate
+a!: a sponsor ; opens documents or diagnosis ; 403
+d: CorporatePlan and Enrolment models; role corporate_admin
+p: enrolment and sponsor reporting
+w: corporate portal
+
+## 025 | Vendor and Supplier Management | One engine for service providers, offers and bookings | vendors, agent, ops_admin | 003,046 | R2 | Solution Architect
++ vendor-engine | Shared vendor, offer and service-booking engine | Missing | S | L | provider-docs
+s: ops_admin | manage every non-medical supplier one way | hotel, travel and transport do not become three systems
+r: One ServiceOffer and ServiceBooking model with a type field and typed details; one state machine: requested, offered, accepted, confirmed, completed, cancelled.
+a+: a verified vendor receives a request ; offers, the patient accepts, vendor confirms ; each step is timestamped and notified
+a-: an invalid transition ; requested ; rejected
+a!: a vendor ; reads another vendor's requests ; 403
+d: VendorProfile, ServiceOffer, ServiceBooking
+p: vendor module with endpoints and events
+w: vendor inbox and case service panel
+
+## 026 | Treatment Booking and Transaction Management | From accepted quote to completed treatment | patient, agent, hospital | 014,027 | R1 | Product Owner
+= Booking created on selection with travel checklist | M/tourism/quotations.service.ts | Status, admission date, total
++ hosp-confirm-booking | Hospital confirms admission and date | Missing | M | M | fix-case-transitions
+s: intl_patient_coordinator | accept the booking and propose an admission date | the patient can plan travel
+r: Replaces deposit-to-platform as the trigger for the booked state.
+a+: a hospital_selected case ; the hospital confirms a date ; booking is confirmed, case becomes booked and all parties are notified
+a-: the hospital cannot accept ; declines with reason ; the case returns to patient_deciding
+a!: a different hospital ; confirms ; 403
+a~: the admission date changes ; updated ; history is kept and travel items are flagged
+d: TreatmentBooking.confirmedAt, confirmedById, declineReason
+p: confirm, decline, reschedule endpoints
+w: admission panel
+m: booking status
++ final-bill | Record the final treatment bill | Missing | M | M | hosp-confirm-booking
+s: hospital finance | enter the actual bill at discharge | fees are calculated on what was charged
+r: Fee base is the final eligible amount, not the quote. Exclusions configurable.
+a+: a discharged case ; hospital uploads the bill and amount ; booking stores it and a fee invoice is raised
+a~: the bill differs from the quote by more than the threshold ; saved ; the case manager must review
+a-: no bill 14 days after discharge ; time passes ; reminders escalate to ops
+d: TreatmentBooking.finalAmountMinor, billFileId, billedAt
+p: final bill endpoint
+w: hospital bill form and ops review
++ booking-cancel | Cancel or change a treatment booking | Missing | M | S | hosp-confirm-booking
+s: patient | cancel with a clear record | no fee is charged for care that did not happen
+a+: a confirmed booking ; cancelled with reason ; hospital notified and open fee invoices are voided
+a-: treatment already started ; cancel attempted ; refused
+p: cancel endpoint
+w: cancel dialog
+
+## 027 | Payment and Financial Settlement | Hospital-collects treatment money, fee invoices, gateway for small payments | finance_officer, hospital finance, patient | 026,028 | R1 | Finance Lead
+= Gateway payments (simulated), refunds, double-entry ledger, reconciliation | M/finance/payments.service.ts M/finance/ledger.service.ts W/app/admin/finance/page.tsx | Used for consultations, tests, premiums
++ hc-switch | Stop collecting treatment money on the platform | Partial | M | M | hosp-confirm-booking | DEC-002 | money
+c: M/finance/payments.service.ts WC/care.tsx W/app/cases/[id]/page.tsx MB/case/[id].tsx S/finance.ts
+s: finance_officer | remove treatment deposit and balance collection | we do not hold patient treatment funds
+r: Remove treatment_deposit and treatment_balance intents for new bookings. Keep historic ledger entries. Show hospital payment instructions.
+a-: a new booking ; a treatment_deposit intent is requested ; rejected with an explanation
+a+: a confirmed booking ; patient opens it ; hospital payment instructions and verified account name show, with a warning to pay only the hospital
+a~: historic platform payments exist ; reports run ; they remain visible and reconciled
+p: block the two purposes behind a flag; drop platform fee on them
+w: replace pay buttons with instructions
+m: replace pay buttons with instructions
++ deposit-proof | Proof of deposit and payment record | Missing | M | S | hc-switch,file-scan | DEC-002 | money
+s: patient or agent | record what was paid to the hospital | there is evidence of the deposit
+a+: a receipt is uploaded with amount and date ; the hospital confirms ; the record is marked confirmed
+a-: the hospital disputes it ; marked disputed ; a support ticket opens
+a!: an unrelated user ; views the receipt ; 403
+d: ExternalPayment model (bookingId, amountMinor, currency, receiptFileId, status)
+p: submit and confirm endpoints
+w: payments panel on case
+m: upload receipt
++ fee-invoice | Platform fee invoices to hospitals | Missing | M | L | final-bill,contract-terms | DEC-005 | money
+s: finance_officer | invoice the hospital for our fee | revenue is collected and traceable
+r: Fee = contract rate x eligible final bill. Sequential invoice numbers; corrections by credit note only; tax fields per entity.
+a+: a final bill on a contracted hospital ; saved ; one draft invoice is created with the right amount and currency
+a+: finance issues it ; issued ; ledger posts receivable and revenue and the hospital can download the PDF
+a-: no active contract rate ; final bill saved ; no invoice, and finance is alerted
+a~: the same bill event is delivered twice ; processed ; still one invoice
+a!: a hospital ; reads another hospital's invoices ; 403
+d: Invoice, InvoiceLine, CreditNote models
+p: invoice service on a booking.billed event; issue, void, credit endpoints; PDF
+w: finance invoices page and hospital invoices page
++ invoice-collection | Record hospital payments and ageing | Missing | M | M | fee-invoice | DEC-002 | money
+s: finance_officer | record receipts and chase overdue invoices | cash is collected
+r: Cross-border receipts may need bank reference, withholding and FX difference. Regulatory validation required.
+a+: an issued invoice ; a full receipt is recorded ; status paid and ledger clears the receivable
+a~: a partial or short payment ; recorded ; balance stays open with reason
+a-: due date passes ; the job runs ; status overdue and reminders are sent
+d: InvoiceReceipt model
+p: receipt endpoint, ageing report and reminder job
+w: ageing view
++ live-gateway | Live payment gateway for consultations and tests | Partial | S | M |  | DEC-013
+c: A/core/integrations.ts M/finance/payments.service.ts
+s: patient | pay with bKash, Nagad or card | payment is real
+r: Completion must come from the provider's signed server callback, never the browser.
+a+: a successful provider callback with valid signature ; received ; payment succeeds once and effects apply
+a-: a forged or replayed callback ; received ; rejected and logged
+a!: the user-facing complete endpoint in production ; called ; 404
+p: live PaymentGateway adapter and IPN endpoint
+o: sandbox credentials and reconciliation job
+
+## 028 | Commission and Revenue Management | Rules, accrual, approval, payout | finance_officer, partners | 008,027 | R1 | Finance Lead
+= Versioned rules, multi-level split, accrual, approve, earn, payout with withholding, reversal on refund | M/partners/commissions.service.ts S/commission.ts W/app/admin/commissions/page.tsx | Pool never exceeds revenue event
++ comm-on-invoice | Earn treatment commission from collected fee invoices | Partial | M | M | invoice-collection | DEC-002 | money
+c: M/partners/commissions.service.ts S/commission.ts
+s: affiliate | earn when the platform has actually been paid | commission is always funded
+r: Trigger is invoice paid, base is the platform fee received, not the treatment total. Migrate treatment_booking rules.
+a+: a referred patient's fee invoice is fully paid ; event handled ; pending commission is computed from the fee
+a~: partially paid ; handled ; commission is proportional to the amount received
+a-: the invoice is credited ; handled ; unpaid commission reverses and paid commission is flagged for clawback
+a-: self-referral ; invoice paid ; no commission
+p: emit invoice.paid; change onRevenue source; rule migration
+w: rule editor shows the base
++ clawback | Clawback queue for paid commission | Partial | S | S | comm-on-invoice
+c: M/partners/commissions.service.ts
+s: finance_officer | act on refunds after payout | money is recovered
+r: Today this is only a log warning.
+a+: a refund or credit after payout ; processed ; a clawback item appears and offsets the next payout once approved
+a!: a partner ; tries to approve or remove their own clawback ; 403
+p: Clawback record and netting
+w: queue on commissions page
++ agency-commission | Agency-level commission share | Missing | M | M | comm-on-invoice | DEC-007
+s: agency_owner | earn on cases my agency handled | facilitators have a reason to use the platform
+r: Commission is paid to the organisation or the person according to contract. Today payouts exist only for individual affiliates.
+a+: an agency case's fee is collected ; handled ; the agency accrues its contracted share
+a!: a sub_agent ; views agency commission ; only their own permitted figures show
+d: Commission.beneficiaryOrgId
+p: agency wallet and payout
+w: agency earnings page
+
+## 029 | Subscription and SaaS Management | Paid plans for hospitals and agencies | org admins, finance | 027 | R3 | Product Manager
++ plans | Plans, subscriptions and limits | Missing | C | L | fee-invoice | DEC-014
+s: super_admin | define plans and assign them to organisations | the platform earns recurring revenue
+a+: an agency on a plan with 3 seats ; invites a 4th ; blocked with an upgrade path
+a+: a billing period ends ; the job runs ; an invoice is raised
+a~: payment is overdue past grace ; job runs ; write access is limited but data stays readable
+d: Plan, Subscription
+p: entitlement checks and billing job
+w: plan admin and billing page
+
+## 030 | Communication and Notification Centre | In-app, SMS, email, WhatsApp and chat | All | 002 | R1 | Product Manager
+= In-app notifications, realtime threads, case and ticket chat | M/comms/comms.service.ts A/core/notifications.service.ts W/app/messages/page.tsx | Follow-up window on appointment threads
++ fix-direct-msg | Restrict who can start a direct chat | Partial | M | S |  |  | security
+c: M/comms/comms.service.ts
+s: patient | only be messaged by people connected to my care | strangers cannot reach me
+r: Any signed-in user can open a thread with any user id.
+a!: two users with no case, appointment or organisation link ; one starts a chat ; 403
+a+: an agent and their consented patient ; start a chat ; it opens
+p: relationship check in directThread
++ live-channels | Live SMS, email and WhatsApp providers | Partial | M | M |  | DEC-015
+c: A/core/integrations.ts
+s: patient | receive codes and updates on my phone | I can actually use the service
+a+: a live provider is configured ; an OTP is requested ; it is delivered and logged without the code in logs
+a-: the provider fails ; a send is attempted ; it retries with backoff and falls back to another channel for OTP
+a~: a message is queued ; the request thread ; returns without waiting for the provider
+p: SSL Wireless or equivalent, SMTP and WhatsApp adapters; delivery queue
+o: sender ID and template approval
++ templates-prefs | Notification templates and preferences | Missing | S | M | live-channels,i18n
+s: ops_admin | edit message templates per language and let users choose channels | messages are clear and wanted
+r: No diagnosis or medical detail in SMS, email or WhatsApp.
+a+: a user turns off WhatsApp ; an update fires ; only remaining channels are used
+a~: a template is missing in the user's language ; sent ; English is used and the gap is logged
+d: NotificationTemplate, NotificationPreference
+p: template rendering
+w: preferences page and template editor
+
+## 031 | CRM and Relationship Management | Partner and hospital relationships | ops_admin, sales | 003,044 | R2 | Product Manager
++ partner-crm | Onboarding pipeline for hospitals and agencies | Missing | S | M | wf-tasks | DEC-016
+s: ops_admin | track prospective partners and next actions | supply grows predictably
+r: Decide first whether an external CRM is used instead of building.
+a+: a partner moves stage ; saved ; history, owner and next action are kept
+a!: a partner user ; reads the pipeline ; 403
+d: PartnerAccount, PartnerActivity
+p: CRUD
+w: board view
+
+## 032 | AI and Intelligent Automation | Assistants with human approval | staff, doctors, patients | 043 | R1 | AI Lead
+= Gateway, simulated and Claude providers, agent catalogue, approvals, usage log | M/ai/agents.service.ts M/ai/ai.gateway.ts W/app/admin/ai/page.tsx | No agent diagnoses, pays or decides
++ ai-consent | Consent and data minimisation for AI processing | Partial | M | M | consent-scope | DEC-017 | security
+c: M/ai/clinical-ai.service.ts M/ai/agents.service.ts
+s: patient | agree before my records go to an AI provider | my data is used as I allowed
+r: Regulatory validation required for cross-border processing.
+a-: no AI consent ; a record summary is requested with a live provider ; refused with a prompt to consent
+a+: consent given ; summarised ; the run records provider, model and consent id
+a!: an identifier such as phone or name ; a case brief is sent ; it is not included
+p: consent check by purpose ai_processing and redaction
+w: consent prompt
+m: consent prompt
++ ai-evals | Quality and safety tests for AI outputs | Missing | S | M |
+s: ai_supervisor | run a fixed test set before changing model or prompt | quality does not silently fall
+a+: a prompt version changes ; the eval runs ; pass rates and red-flag recall are reported
+a-: any emergency case is missed ; eval finishes ; the change is blocked
+o: eval dataset and runner script
+
+## 033 | Search and Discovery Engine | Find hospitals, doctors and treatments | public | 004,005,006 | R1 | Solution Architect
+= Database filters on hospitals, doctors, tests and treatments | M/tourism/hospitals.service.ts M/care/doctors.service.ts | Case-insensitive contains
++ search-unified | Unified search with synonyms, Bangla and paging | Missing | S | M | catalogue-moderation
+s: patient | search by condition in my own words | I find relevant care
+a+: a Bangla or common synonym for a treatment ; searched ; the matching treatment and hospitals return
+a~: 10,000 listings ; searched ; results page with p95 under 500 ms
+a-: no match ; searched ; suggestions and an enquiry link show
+p: PostgreSQL full-text and trigram index; GET /v1/search with pagination
+w: search page
+m: search screen
++ seo-pages | Search-engine friendly public pages | Partial | S | S | hide-unverified
+c: W/hospitals/[slug]/page.tsx W/treatments/[slug]/page.tsx W/doctors/[slug]/page.tsx
+s: marketing lead | have public pages indexed with accurate metadata | patients find us
+a+: a verified hospital page ; crawled ; server-rendered title, description and structured data are present
+a!: an unverified listing ; sitemap generated ; it is absent
+w: server rendering, metadata and sitemap
+
+## 034 | Reviews and Reputation Management | Verified reviews and moderation | patient, doctor, hospital | 005,026 | R3 | Product Manager
+= Doctor reviews from completed visits, with replies | M/care/appointments.service.ts | One per visit within 30 days
++ review-moderation | Review moderation | Missing | S | S |
+s: content_manager | hide abusive or private content | listings stay trustworthy
+r: Never hide a review only because it is negative.
+a+: a review is reported ; hidden with a reason ; rating recalculates and the action is audited
+a!: a doctor ; hides their own review ; 403
+p: report and moderate endpoints
+w: moderation queue
++ hospital-reviews | Hospital treatment reviews | Missing | C | M | review-moderation,final-bill
+s: patient | rate a hospital after treatment | others benefit
+a+: a discharged case ; one review submitted ; it shows as verified
+a-: a case never treated ; review attempted ; refused
+d: HospitalReview
+p: endpoints and aggregate
+w: form and display
+
+## 035 | Analytics and Business Intelligence | Funnel and operational measures | management, ops | 042 | R1 | Product Owner
+= Admin KPIs and doctor earnings | M/admin/admin.module.ts M/care/consult.service.ts | 30-day window
++ funnel | Case funnel and country analytics | Missing | M | M | fee-invoice
+s: management | see conversion, quote time and fees by country and agency | we know whether the pilot works
+r: Metrics: enquiry to case, case to quote, quote to booking, median hours to first quote, collected fee. No progress from task counts.
+a+: data in a date range ; opened ; each figure matches a documented query
+a~: no data for a country ; opened ; shows zero, not an error
+a!: a partner ; calls the endpoint ; 403
+p: GET /v1/admin/analytics/funnel
+w: analytics page
++ product-events | Product usage events | Missing | C | S |
+s: product owner | see where users drop off | we improve the right screens
+r: No personal or medical data in events.
+a+: a user completes a funnel step ; recorded ; an event with anonymous id and step is stored
+a!: an event payload containing a name or phone ; validated ; rejected
+p: event endpoint and schema
+w: instrumentation
+
+## 036 | Reporting and Export Management | Scheduled reports and exports (part of 035) | finance, ops | 035 | R2 | Product Manager
++ exports | CSV exports with permission and audit | Missing | S | M | funnel
+s: finance_officer | export invoices, commissions and cases | I can reconcile outside the system
+r: Exports of personal data need a reason and are audited. Escape cells that begin with = + - @.
+a+: a filtered list ; exported ; the file matches the filter and an audit entry is written
+a!: a user without permission ; exports ; 403
+a~: a large export ; requested ; it runs in the background and notifies when ready
+p: export service
+w: export buttons
+
+## 037 | Contract and Agreement Management | Hospital and partner agreements and rates | finance, ops | 003,027 | R2 | Legal Advisor
++ contract-terms | Fee rate and terms per hospital | Missing | M | M | hosp-signup-profile | DEC-005 | money | R1
+s: finance_officer | record the agreed fee rate and validity | invoices use the signed terms
+a+: an active agreement with 10% ; a bill is recorded ; the invoice uses 10% and references the agreement
+a-: overlapping active agreements for one hospital ; saved ; rejected
+a~: the agreement expired ; a new quote request ; ops is warned
+a!: a hospital ; edits its rate ; 403
+d: Agreement (orgId, type, feeBps or flat, currency, from, to, fileId, status)
+p: CRUD and rate lookup
+w: agreements page
++ esign | Partner agreement acceptance | Missing | C | S | contract-terms
+s: org admin | accept the current terms online | onboarding is quick and provable
+a+: a new terms version ; admin next signs in ; must accept, and version, user, time and IP are stored
+a-: declines ; continues ; write actions are blocked
+p: acceptance record
+w: acceptance screen
+
+## 038 | Support and Dispute Management | Tickets and complaints | support_agent, all users | 030 | R1 | Operations Lead
+= Tickets with thread, AI draft, status | M/comms/comms.service.ts W/app/support/page.tsx W/app/admin/tickets/page.tsx | Drafts are never auto-sent for risky cases
++ disputes | Disputes and complaints on cases and money | Missing | M | M | wf-sla | DEC-018
+s: patient | raise a formal complaint about a case or payment | it is handled with a deadline
+a+: a dispute with category and evidence ; submitted ; an owner and due date are set and linked fee or commission is held
+a~: the due date passes ; job runs ; escalates to operations lead
+a!: the accused party ; reads internal notes ; 403
+d: Dispute model linked to ticket, case, invoice
+p: endpoints and holds
+w: dispute form and queue
+
+## 039 | Security, Privacy and Compliance | Access control, encryption, retention and rights | compliance_officer, security | 043,042 | R1 | Security Engineer
+= Role permissions, PHI encryption, access log, consent, rate limiting, helmet | S/permissions.ts A/core/policy.service.ts A/core/crypto.service.ts | Affiliates never see medical data
++ ssrf | Protect webhooks against internal-network requests | Partial | M | S |  |  | security
+c: M/comms/webhooks.service.ts
+s: security engineer | block webhook URLs that reach internal addresses | the platform cannot be used to attack itself
+r: Any organisation member can subscribe any URL.
+a-: a URL resolving to loopback, private or metadata ranges ; subscribed or delivered ; blocked
+a!: a non-admin member ; creates a webhook ; 403
+p: resolve-and-check at subscribe and delivery, disable redirects, require org admin
++ data-rights | Data export, correction and erasure | Missing | M | L |  | DEC-008
+s: patient | get a copy of my data or ask for deletion | my rights are respected
+r: Financial and legally required records are retained and anonymised. Regulatory validation required.
+a+: a verified request for export ; processed ; a complete archive is available for a limited time
+a+: erasure approved ; processed ; personal and medical data are removed or anonymised and the action logged
+a-: an open case or unpaid invoice ; erasure requested ; deferred with the reason
+d: DataRequest model
+p: export and erasure jobs
+w: privacy page actions and compliance queue
++ retention | Retention schedule | Missing | S | M | data-rights | DEC-008
+s: compliance_officer | delete data when its period ends | we keep no more than needed
+a+: an expired OTP, outbox row or closed lead past its period ; job runs ; it is removed and counted
+a~: a legal hold on a case ; job runs ; nothing for that case is removed
+p: retention job with per-type periods
++ prod-hardening | Production security baseline | Partial | M | M | secrets-failfast
+c: A/main.ts
+s: security engineer | ship with strict CORS, hidden docs and secure headers | attack surface is small
+r: CORS currently allows any localhost origin and Swagger /docs is always public.
+a!: production mode ; a request from an unlisted origin ; no CORS headers
+a!: production mode ; /docs requested ; 404
+a+: dependency and secret scanning ; runs in CI ; a high finding fails the build
+p: environment-specific CORS and Swagger
+o: scanning in CI; external penetration test before launch
+
+## 040 | API and External Integration Management | Partner API, webhooks, FHIR | partners, integrators | 039 | R3 | Solution Architect
+= API keys, signed webhooks with replay, partner API, FHIR R4 export, integration registry | M/comms/platform.service.ts M/comms/webhooks.service.ts W/app/settings/integrations/page.tsx | Medical scopes cannot be granted to keys
++ api-versioning | Partner API contract, limits and docs | Partial | C | M |
+c: M/comms/comms.module.ts
+s: partner developer | rely on a documented, versioned API | my integration does not break
+a+: the OpenAPI document ; generated in CI ; a breaking change fails the check
+a-: a key exceeds its limit ; calls ; 429 with retry time
+p: per-key limits and published spec
+
+## 041 | Mobile Application Management | Patient, doctor and agent mobile apps | patient, doctor, agent | 002 | R1 | Mobile Lead
+= Expo app for patients and doctors | MB/_layout.tsx apps/mobile/src/lib/api.ts | Tokens in Keychain or Keystore
++ mobile-release | Store builds and forced-update check | Missing | M | M |  | DEC-019
+s: patient | install the app from the store | I can use it normally
+a+: a release build ; installed from internal testing ; sign-in and a case view work against staging
+a~: an app older than the minimum version ; opens ; it asks to update
+p: GET /v1/app-config with minimum version
+m: EAS build config, app id, icons, privacy labels
++ push | Push notifications | Missing | S | M | mobile-release
+s: patient | get a push when something changes | I respond quickly
+a+: a new quote ; event fires ; one push opens the case
+a!: a signed-out device ; event fires ; nothing is sent
+a~: medical detail ; push composed ; only a neutral title and reference are shown
+d: DeviceToken
+p: push channel
+m: permission prompt and deep links
+
+## 042 | Audit and System Monitoring | Audit trail, logs, alerts, backups | compliance, DevOps | 001 | R1 | DevOps Engineer
+= Audit log, access log, outbox with retries, health endpoint | A/core/audit.service.ts A/core/events.service.ts W/app/admin/audit/page.tsx | Every PHI read is logged
++ ci | CI pipeline | Missing | M | S |  |  | security
+s: developer | have typecheck, tests and build run on every push | regressions are caught early
+a+: a push ; CI runs with a Postgres service ; typecheck, shared and API tests and web build pass
+a-: a failing test ; pushed ; the check is red
+o: GitHub Actions workflow
++ deploy-env | Staging and production deployment with backups | Missing | M | L | ci | DEC-008
+s: DevOps engineer | deploy repeatably with tested backups | we can release and recover
+a+: a tagged release ; pipeline runs ; migrations apply to staging then production after approval
+a-: a failed smoke test ; deploying ; previous version stays live
+a~: a restore drill ; run ; database and files recover within the agreed time
+o: containers, migration step, backups, restore runbook
++ monitoring | Logs, metrics and alerts | Missing | M | M | deploy-env
+s: on-call engineer | be alerted to errors and failed jobs | patients are not left waiting
+a+: an outbox event or webhook fails permanently ; occurs ; an alert fires
+a!: logs ; inspected ; no OTPs, tokens or medical text
+p: structured logging with redaction and metrics
+o: alert rules and dashboards
++ outbox-idempotency | Make event handlers safe to retry and multi-instance | Partial | M | M |
+c: A/core/events.service.ts A/core/notifications.service.ts
+s: DevOps engineer | run more than one API instance | events are not processed twice
+r: The dispatcher uses an in-memory lock; scheduled jobs run on every instance.
+a~: two instances ; an event is pending ; it is handled once
+a~: a later handler fails ; event retries ; earlier handlers do not repeat their effect
+p: row locking with SKIP LOCKED and per-handler completion; single-runner jobs
